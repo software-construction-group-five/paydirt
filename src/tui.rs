@@ -103,7 +103,7 @@ pub struct RenderView<'a> {
     pub level: Option<LevelView<'a>>,
     /// Player status, if available.
     pub status: StatusView<'a>,
-    /// Cumulative session results for the pause overview.
+    /// Cumulative session results for the pause overview and game-over recap.
     pub session_stats: crate::game::SessionStats,
     /// Session messages in chronological order.
     pub messages: &'a [&'a str],
@@ -115,6 +115,8 @@ pub struct RenderView<'a> {
     pub outcome: Option<&'a str>,
     /// Optional final dungeon depth.
     pub final_depth: Option<u32>,
+    /// Staircase distance and unused supplies captured at death.
+    pub game_over_details: Option<crate::game::GameOverDetails>,
     /// Number of history lines scrolled back from the newest game-over message.
     pub history_offset: usize,
     /// Screen underneath the help overlay, preserving its display selection.
@@ -231,6 +233,7 @@ mod tests {
             session_stats: crate::game::SessionStats {
                 enemies_slain: 12,
                 items_acquired: 34,
+                ..Default::default()
             },
             ..Default::default()
         };

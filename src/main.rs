@@ -130,6 +130,7 @@ fn with_view<R>(
         equipment: &equipment_names,
         effects: &effect_names,
     };
+    let summary = game.summary();
     let view = RenderView {
         session_stats: game.session_stats(),
         level,
@@ -144,8 +145,9 @@ fn with_view<R>(
         history_offset: game.history_offset(),
         help_origin: game.help_origin(),
         help,
-        outcome: game.summary().map(|summary| summary.outcome.as_str()),
-        final_depth: game.summary().map(|summary| summary.final_depth),
+        outcome: summary.map(|summary| summary.outcome.as_str()),
+        final_depth: summary.map(|summary| summary.final_depth),
+        game_over_details: summary.map(|summary| summary.details),
     };
     draw(&view)
 }

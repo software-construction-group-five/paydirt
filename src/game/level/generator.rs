@@ -271,19 +271,13 @@ fn explore(map: &Map, start: Position) -> (Position, usize) {
             farthest = position;
         }
         for next in map.neighbors(position) {
-            if connected_terrain(map, next) && !reached[next.y * map.width() + next.x] {
+            if map.is_traversable_with_doors(next) && !reached[next.y * map.width() + next.x] {
                 reached[next.y * map.width() + next.x] = true;
                 frontier.push(next);
             }
         }
     }
     (farthest, count)
-}
-
-/// Structural traversal for generation; closed doors still block actual movement.
-fn connected_terrain(map: &Map, position: Position) -> bool {
-    map.get(position)
-        .is_some_and(|tile| tile.kind.is_walkable() || matches!(tile.kind, TileType::Door { .. }))
 }
 
 ////////////////////////////////////////////////////////////////////////////////

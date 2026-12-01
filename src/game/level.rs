@@ -6,7 +6,7 @@ pub mod generator;
 pub mod map;
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     fmt,
 };
 
@@ -106,6 +106,27 @@ impl Level {
     /// Returns the exit reachable after opening intervening doors.
     pub fn stairs_down(&self) -> Position {
         self.stairs_down
+    }
+
+    /// Shortest cardinal route to the downstairs, measured in steps. Doors can
+    /// be opened and temporary blockers such as enemies are ignored.
+    pub(crate) fn steps_to_stairs(&self, start: Position) -> Option<usize> {
+        if !self.map.is_walkable(start) {
+            return None;
+        }
+        let mut visited = HashSet::from([start]);
+        let mut frontier = VecDeque::from([(start, 0)]);
+        while let Some((position, steps)) = frontier.pop_front() {
+            if position == self.stairs_down {
+                return Some(steps);
+            }
+            for next in self.map.neighbors(position) {
+                if self.map.is_traversable_with_doors(next) && visited.insert(next) {
+                    frontier.push_back((next, steps + 1));
+                }
+            }
+        }
+        None
     }
 
     /// Opens the closed door at `position`. Returns false, changing nothing,
@@ -405,6 +426,36 @@ mod tests {
             Position::new(3, 1),
             [Position::new(1, 1)],
         )
+    }
+
+    #[test]
+    fn staircase_distance_follows_cardinal_routes_through_doors() {
+        let mut level = empty_level();
+        let start = level.player_start();
+        assert_eq!(level.steps_to_stairs(start), Some(2));
+
+        level.map.set(Position::new(2, 1), TileType::Rock);
+        level.map.set(Position::new(3, 2), TileType::Floor);
+        for x in 1..=3 {
+            level.map.set(Position::new(x, 3), TileType::Floor);
+        }
+        let occupied = Position::new(3, 2);
+        assert!(
+            level
+                .insert_enemy(Enemy::new(EnemyType::Slime, occupied))
+                .is_ok()
+        );
+        let door = Position::new(1, 2);
+        assert_eq!(level.steps_to_stairs(start), Some(6));
+        assert_eq!(level.steps_to_stairs(level.stairs_down()), Some(0));
+        assert_eq!(
+            level.map.get(door).unwrap().kind,
+            TileType::Door { open: false }
+        );
+
+        level.map.set(door, TileType::Wall);
+        assert_eq!(level.steps_to_stairs(start), None);
+        assert_eq!(level.steps_to_stairs(Position::new(0, 0)), None);
     }
 
     fn insert(level: &mut Level, x: usize) -> EnemyId {

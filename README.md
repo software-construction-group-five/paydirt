@@ -88,11 +88,16 @@ therefore damage or kill you while the inventory is open. The inventory displays
 current health, equipment, and recent results; opening, closing, and selecting
 rows spend no turns. Controls and help use the same configurable bindings.
 
-GameOver starts at the newest messages and can scroll the full retained history,
-including multiline entries older than the recent 50-message window. Scrolling
-spends no turns and consumes no RNG. On short terminals, history gets priority
-over the summary. Returning to menu or starting a new session clears selections,
-scroll position, history, and summary.
+GameOver shows the cause of death, the pause overview totals, final equipment and
+supplies, lamp and healing use, and combat totals. Distance to the next staircase
+counts steps along the shortest cardinal route, allowing closed doors and
+ignoring enemies.
+
+The message history below the recap starts at the newest entries and can scroll
+through the full retained history, including multiline entries older than the
+recent 50-message window. Scrolling spends no turns and consumes no RNG. Very
+short terminals prioritize history. Returning to menu or starting a new session
+clears selections, scroll position, history, and summary.
 
 ## Turns, lamp fuel, and refueling
 

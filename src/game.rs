@@ -19,7 +19,10 @@ pub mod stats;
 
 use action::{Action, TurnResult};
 use combat::{attack_damage, enemy_drops};
-use enemy::ai::{self, AiProfile, Intent};
+use enemy::{
+    EnemyType,
+    ai::{self, AiProfile, Intent},
+};
 use equipment::{Equipment, EquipmentSlot};
 use inventory::Inventory;
 use level::{EnemyId, Level, generator::LevelGenerator};
@@ -42,6 +45,30 @@ pub struct GameSummary {
     pub final_depth: u32,
     /// Human-readable cause of death.
     pub outcome: String,
+    /// Terrain and carried supply details captured at death.
+    pub details: GameOverDetails,
+}
+
+/// Final position and unused consumables for the game-over recap.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GameOverDetails {
+    /// Shortest route from the death tile to the next staircase, in steps.
+    pub steps_to_stairs: Option<usize>,
+    /// Lamp fuel canisters still carried.
+    pub fuel_canisters: usize,
+    /// Health potions still carried.
+    pub health_potions: usize,
+}
+
+/// Defeated enemies by species.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct EnemyKills {
+    /// Goblins defeated.
+    pub goblins: u64,
+    /// Ghosts defeated.
+    pub ghosts: u64,
+    /// Slimes defeated.
+    pub slimes: u64,
 }
 
 /// Cumulative results for the current session, retained across floor transitions.
@@ -51,6 +78,22 @@ pub struct SessionStats {
     pub enemies_slain: u64,
     /// Successful ground-item pickups, including reacquired dropped items.
     pub items_acquired: u64,
+    /// Enemy kills by species, using the same defeat path as the total.
+    pub kills_by_species: EnemyKills,
+    /// Total enemy HP removed by player attacks, splash, and status effects.
+    pub damage_dealt: u64,
+    /// Player HP removed by enemy attacks.
+    pub hp_lost_to_attacks: u64,
+    /// Player HP removed by status effects.
+    pub hp_lost_to_effects: u64,
+    /// Successful uses of lamp fuel.
+    pub lamp_refuels: u64,
+    /// Spent turns that had no lamp fuel to burn.
+    pub turns_without_fuel: u64,
+    /// Health potions successfully consumed.
+    pub potions_used: u64,
+    /// Actual player HP restored by potions.
+    pub hp_restored: u64,
 }
 
 /// A selectable owned copy, independent of the item's catalog index.
@@ -133,7 +176,7 @@ impl Game {
         self.summary.as_ref()
     }
 
-    /// Cumulative session counts for the pause overview.
+    /// Cumulative session counts for the pause overview and game-over recap.
     pub fn session_stats(&self) -> SessionStats {
         self.session_stats
     }
@@ -315,11 +358,20 @@ impl Game {
         };
 
         if result == TurnResult::Spent {
-            self.player.as_mut().unwrap().spend_turn();
+            self.spend_turn();
             self.refresh_visibility();
             self.advance_turn();
         }
         result
+    }
+
+    fn spend_turn(&mut self) {
+        let player = self.player.as_mut().expect("spent turn has a player");
+        if player.get_stats().lamp_fuel() == 0 {
+            self.session_stats.turns_without_fuel =
+                self.session_stats.turns_without_fuel.saturating_add(1);
+        }
+        player.spend_turn();
     }
 
     fn refresh_visibility(&mut self) {
@@ -383,8 +435,14 @@ impl Game {
                         .use_carried(index)
                         .map(|healed| {
                             if fuel {
+                                self.session_stats.lamp_refuels =
+                                    self.session_stats.lamp_refuels.saturating_add(1);
                                 format!("You refuel your lamp by {healed} turns.")
                             } else {
+                                self.session_stats.potions_used =
+                                    self.session_stats.potions_used.saturating_add(1);
+                                self.session_stats.hp_restored =
+                                    self.session_stats.hp_restored.saturating_add(healed as u64);
                                 format!("You use {name} and restore {healed} HP.")
                             }
                         })
@@ -465,7 +523,7 @@ impl Game {
             return false;
         };
         let spawn_fuel = player.get_stats().lamp_fuel() < 150;
-        self.player.as_mut().unwrap().spend_turn();
+        self.spend_turn();
         self.refresh_visibility();
         if self.advance_player_effects() {
             return true;
@@ -575,6 +633,10 @@ impl Game {
         let old_hp = player.get_stats().hp();
         player.update_health(-(damage.min(i32::MAX as u32) as i32), None);
         let lost = old_hp - player.get_stats().hp();
+        self.session_stats.hp_lost_to_attacks = self
+            .session_stats
+            .hp_lost_to_attacks
+            .saturating_add(lost as u64);
         self.log
             .add_message(format!("{kind} hits you for {lost} damage."));
         self.finish_if_dead(format!("You were defeated by {kind}."));
@@ -599,6 +661,10 @@ impl Game {
         }
         let effects = player.get_stats().status_effects().to_vec();
         let lost = player.tick_status_effects();
+        self.session_stats.hp_lost_to_effects = self
+            .session_stats
+            .hp_lost_to_effects
+            .saturating_add(lost as u64);
         self.log_effect_tick("You", &effects, lost);
         let names = effects
             .iter()
@@ -632,6 +698,10 @@ impl Game {
             let Some(outcome) = level.tick_enemy_effects(id) else {
                 continue;
             };
+            self.session_stats.damage_dealt = self
+                .session_stats
+                .damage_dealt
+                .saturating_add(outcome.hp_lost as u64);
             self.log_effect_tick(&kind, &effects, outcome.hp_lost);
             if outcome.is_dead {
                 self.defeat_enemy(id);
@@ -663,21 +733,36 @@ impl Game {
 
     /// Records results once and preserves the log until the session is cleared.
     fn finish_if_dead(&mut self, outcome: String) -> bool {
-        if !self
+        let Some(player) = self
             .player
             .as_ref()
-            .is_some_and(|player| player.get_stats().is_dead())
-        {
+            .filter(|player| player.get_stats().is_dead())
+        else {
             return false;
-        }
+        };
         if self.summary.is_none() {
             self.history_offset = 0;
             self.help_origin = None;
             let final_depth = self.level.as_ref().map_or(0, Level::depth);
+            let mut details = GameOverDetails {
+                steps_to_stairs: self
+                    .level
+                    .as_ref()
+                    .and_then(|level| level.steps_to_stairs(player.get_position())),
+                ..Default::default()
+            };
+            for item in player.get_inventory().items() {
+                if item.is_lamp_fuel() {
+                    details.fuel_canisters += 1;
+                } else if item.healing().is_some() {
+                    details.health_potions += 1;
+                }
+            }
             self.log.add_message(outcome.clone());
             self.summary = Some(GameSummary {
                 final_depth,
                 outcome,
+                details,
             });
         }
         self.screen = Screen::GameOver;
@@ -772,6 +857,10 @@ impl Game {
         let Some(outcome) = level.damage_enemy(id, damage, effect) else {
             return;
         };
+        self.session_stats.damage_dealt = self
+            .session_stats
+            .damage_dealt
+            .saturating_add(outcome.hp_lost as u64);
         self.log.add_message(format!(
             "You hit {defender} for {} damage.",
             outcome.hp_lost
@@ -812,6 +901,10 @@ impl Game {
             let level = self.level.as_mut().unwrap();
             let name = level.enemy(id).unwrap().kind().to_string();
             let outcome = level.damage_enemy(id, power, None).unwrap();
+            self.session_stats.damage_dealt = self
+                .session_stats
+                .damage_dealt
+                .saturating_add(outcome.hp_lost as u64);
             self.log.add_message(format!(
                 "Lightning hits {name} for {} damage.",
                 outcome.hp_lost
@@ -845,6 +938,12 @@ impl Game {
             return;
         };
         self.session_stats.enemies_slain = self.session_stats.enemies_slain.saturating_add(1);
+        let species_count = match enemy.kind() {
+            EnemyType::Goblin => &mut self.session_stats.kills_by_species.goblins,
+            EnemyType::Ghost => &mut self.session_stats.kills_by_species.ghosts,
+            EnemyType::Slime => &mut self.session_stats.kills_by_species.slimes,
+        };
+        *species_count = species_count.saturating_add(1);
         self.log
             .add_message(format!("You defeat {}.", enemy.kind()));
         for item in enemy_drops(level.depth(), &mut self.rng) {
@@ -897,14 +996,11 @@ mod tests {
         game.process_action(&Action::Back);
         let stairs = game.level().unwrap().stairs_down();
         game.player.as_mut().unwrap().set_position(stairs);
+        let before_descent = game.session_stats();
         game.process_action(&Action::Descend);
-        assert_eq!(
-            game.session_stats(),
-            SessionStats {
-                enemies_slain: 1,
-                items_acquired: 2
-            }
-        );
+        assert_eq!(game.session_stats(), before_descent);
+        assert_eq!(before_descent.kills_by_species.goblins, 1);
+        assert_eq!(before_descent.damage_dealt, 1);
         game.process_action(&Action::Pause);
         game.process_action(&Action::Help);
         game.process_action(&Action::Help);
@@ -956,6 +1052,7 @@ mod tests {
         game.process_action(&Action::UseItem);
         assert_eq!(game.player().unwrap().get_stats().turns(), 2);
         assert_eq!(game.player().unwrap().get_stats().lamp_fuel(), 199);
+        assert_eq!(game.session_stats().lamp_refuels, 1);
         assert!(game.player().unwrap().get_inventory().items().is_empty());
         game.process_action(&Action::Back);
         for _ in 0..205 {
@@ -963,6 +1060,7 @@ mod tests {
         }
         let player = game.player().unwrap();
         assert_eq!(player.get_stats().lamp_fuel(), 0);
+        assert_eq!(game.session_stats().turns_without_fuel, 6);
         assert!(
             game.level().unwrap().get_map().positions().all(|p| !game
                 .level()
@@ -1015,6 +1113,47 @@ mod tests {
     }
 
     #[test]
+    fn game_over_recap_counts_successful_uses_and_snapshots_unused_supplies() {
+        let (mut game, enemy, _) = combat_game(0, 24, None);
+        game.level.as_mut().unwrap().remove_enemy(enemy);
+        let player = game.player.as_mut().unwrap();
+        for index in [item::LAMP_FUEL_INDEX, item::LAMP_FUEL_INDEX, 2, 2] {
+            player.receive_item(item::get_item(index)).unwrap();
+        }
+
+        game.process_action(&Action::OpenInventory);
+        game.process_action(&Action::UseItem);
+        assert_eq!(game.session_stats().lamp_refuels, 0);
+        game.process_action(&Action::UseItem);
+        game.process_action(&Action::MoveDown);
+        game.process_action(&Action::UseItem);
+        assert_eq!(game.session_stats().potions_used, 0);
+        game.player.as_mut().unwrap().update_health(-5, None);
+        game.process_action(&Action::UseItem);
+        assert_eq!(game.session_stats().lamp_refuels, 1);
+        assert_eq!(game.session_stats().potions_used, 1);
+        assert_eq!(game.session_stats().hp_restored, 5);
+
+        let stairs = game.level().unwrap().stairs_down();
+        let player = game.player.as_mut().unwrap();
+        player.set_position(stairs);
+        player.update_health(0, Some(StatusEffect::new("Poison".into(), i32::MAX, 1)));
+        game.process_action(&Action::Back);
+        game.process_action(&Action::Descend);
+        assert_eq!(game.screen(), &Screen::GameOver);
+        assert_eq!(game.summary().unwrap().final_depth, 0);
+        assert_eq!(game.session_stats().hp_lost_to_effects, 200);
+        assert_eq!(
+            game.summary().unwrap().details,
+            GameOverDetails {
+                steps_to_stairs: Some(0),
+                fuel_canisters: 1,
+                health_potions: 1,
+            }
+        );
+    }
+
+    #[test]
     fn descent_fuel_threshold_uses_fuel_before_spending_the_turn() {
         for fuel in [151_u32, 150, 149, 50, 0] {
             let mut game = Game::new();
@@ -1027,6 +1166,10 @@ mod tests {
             }
             game.process_action(&Action::Descend);
             assert_eq!(game.level().unwrap().depth(), 1);
+            assert_eq!(
+                game.session_stats().turns_without_fuel,
+                u64::from(fuel == 0)
+            );
             assert_eq!(
                 game.level()
                     .unwrap()
@@ -1073,6 +1216,8 @@ mod tests {
             .damage_enemy(secondary, 21, None);
         game.lightning_strike(primary, position, 2);
         assert!(game.level().unwrap().enemy(secondary).is_none());
+        assert_eq!(game.session_stats().damage_dealt, 4);
+        assert_eq!(game.session_stats().kills_by_species.goblins, 2);
         let count = game
             .message_log()
             .history()
@@ -1694,6 +1839,8 @@ mod tests {
         assert_eq!(game.process_action(&Action::Wait), TurnResult::Spent);
         assert!(matches!(game.screen(), Screen::GameOver));
         assert_eq!(game.player().unwrap().get_stats().hp(), 0);
+        assert_eq!(game.session_stats().hp_lost_to_attacks, 1);
+        assert_eq!(game.session_stats().hp_lost_to_effects, 0);
         assert_eq!(
             game.player().unwrap().get_stats().status_effects()[0].turns_remaining(),
             2
@@ -1795,6 +1942,8 @@ mod tests {
         assert_eq!(game.process_action(&Action::Wait), TurnResult::Spent);
         assert!(game.level().unwrap().enemy(id).is_none());
         assert_eq!(game.level().unwrap().ground_items().len(), drops.len());
+        assert_eq!(game.session_stats().damage_dealt, 24);
+        assert_eq!(game.session_stats().kills_by_species.goblins, 1);
         let log = game.message_log().history();
         assert!(log[0].contains("Goblin hits you"));
         assert_eq!(
