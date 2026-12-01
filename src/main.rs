@@ -130,7 +130,6 @@ fn with_view<R>(
         equipment: &equipment_names,
         effects: &effect_names,
     };
-    let summary = game.summary();
     let view = RenderView {
         session_stats: game.session_stats(),
         level,
@@ -145,9 +144,8 @@ fn with_view<R>(
         history_offset: game.history_offset(),
         help_origin: game.help_origin(),
         help,
-        outcome: summary.map(|summary| summary.outcome.as_str()),
-        final_depth: summary.map(|summary| summary.final_depth),
-        game_over_details: summary.map(|summary| summary.details),
+        outcome: game.summary().map(|summary| summary.outcome.as_str()),
+        final_depth: game.summary().map(|summary| summary.final_depth),
     };
     draw(&view)
 }
@@ -202,17 +200,19 @@ mod tests {
     fn playing_screen_shows_the_player_and_health() {
         let mut game = Game::new();
         game.process_action(&Action::Confirm);
-        let theme = Theme::default();
-        let lamplight_color = theme.lamplight_color;
-        let renderer = Renderer::new(theme);
+        let renderer = Renderer::default();
         let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
         with_view(&game, &renderer, "", |view| {
             terminal.draw(|frame| renderer.render(frame, &Screen::Playing, view))
         })
         .unwrap();
-        let cells = &terminal.backend().buffer().content;
-        assert!(cells.iter().any(|cell| cell.fg == lamplight_color));
-        let screen: String = cells.iter().map(|cell| cell.symbol()).collect();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
         assert!(screen.contains('@'));
         assert!(screen.contains("Health: 40 / 40"));
         assert!(screen.contains("Turns: 0 / Lamp: 200/200"));

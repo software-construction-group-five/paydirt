@@ -73,7 +73,7 @@ fn recap_lines<'a>(view: &RenderView<'a>, theme: &Theme) -> Vec<Line<'a>> {
     let depth = view
         .final_depth
         .map_or_else(|| "--".to_owned(), |depth| depth.to_string());
-    let distance = view.game_over_details.map_or_else(
+    let distance = stats.game_over.map_or_else(
         || "--".to_owned(),
         |details| match details.steps_to_stairs {
             Some(1) => "1 step".to_owned(),
@@ -92,7 +92,7 @@ fn recap_lines<'a>(view: &RenderView<'a>, theme: &Theme) -> Vec<Line<'a>> {
         Line::from(format!("Distance to next staircase: {distance}")),
         Line::from(format!("Lamp fuel remaining: {fuel}")),
     ];
-    if let Some(details) = view.game_over_details {
+    if let Some(details) = stats.game_over {
         lines.push(Line::from(format!(
             "Unused supplies: Fuel canisters {} · Health potions {}",
             details.fuel_canisters, details.health_potions,
@@ -186,11 +186,6 @@ mod tests {
         let view = RenderView {
             outcome: Some("You were defeated by Slime."),
             final_depth: Some(3),
-            game_over_details: Some(GameOverDetails {
-                steps_to_stairs: Some(14),
-                fuel_canisters: 1,
-                health_potions: 2,
-            }),
             session_stats: SessionStats {
                 enemies_slain: 6,
                 items_acquired: 8,
@@ -206,6 +201,11 @@ mod tests {
                 turns_without_fuel: 6,
                 potions_used: 1,
                 hp_restored: 9,
+                game_over: Some(GameOverDetails {
+                    steps_to_stairs: Some(14),
+                    fuel_canisters: 1,
+                    health_potions: 2,
+                }),
             },
             status: StatusView {
                 turns_and_fuel: Some((407, 0)),

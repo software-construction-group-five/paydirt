@@ -4,6 +4,8 @@
 //! 1. Game Action Processing
 //! 2. Game State Access
 
+use std::collections::{HashSet, VecDeque};
+
 pub mod action;
 pub mod combat;
 pub mod enemy;
@@ -25,9 +27,14 @@ use enemy::{
 };
 use equipment::{Equipment, EquipmentSlot};
 use inventory::Inventory;
-use level::{EnemyId, Level, generator::LevelGenerator};
+use level::{
+    EnemyId, Level,
+    generator::LevelGenerator,
+    map::{Map, TileType},
+};
 use message_log::MessageLog;
 use player::{ItemError, Player};
+use position::Position;
 use rand::{SeedableRng, rngs::StdRng};
 use screen::Screen;
 use stats::{EffectKind, Stats, StatusEffect};
@@ -45,11 +52,9 @@ pub struct GameSummary {
     pub final_depth: u32,
     /// Human-readable cause of death.
     pub outcome: String,
-    /// Terrain and carried supply details captured at death.
-    pub details: GameOverDetails,
 }
 
-/// Final position and unused consumables for the game-over recap.
+/// Staircase distance and unused consumables captured at death.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GameOverDetails {
     /// Shortest route from the death tile to the next staircase, in steps.
@@ -71,7 +76,7 @@ pub struct EnemyKills {
     pub slimes: u64,
 }
 
-/// Cumulative results for the current session, retained across floor transitions.
+/// Run totals retained across floors, with final details available at game over.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SessionStats {
     /// Enemies defeated by direct hits, splash damage, or status effects.
@@ -94,6 +99,14 @@ pub struct SessionStats {
     pub potions_used: u64,
     /// Actual player HP restored by potions.
     pub hp_restored: u64,
+    /// Staircase distance and unused supplies after the run ends.
+    pub game_over: Option<GameOverDetails>,
+}
+
+impl SessionStats {
+    fn add_damage_dealt(&mut self, hp_lost: i32) {
+        self.damage_dealt = self.damage_dealt.saturating_add(hp_lost as u64);
+    }
 }
 
 /// A selectable owned copy, independent of the item's catalog index.
@@ -434,15 +447,13 @@ impl Game {
                         .unwrap()
                         .use_carried(index)
                         .map(|healed| {
+                            let stats = &mut self.session_stats;
                             if fuel {
-                                self.session_stats.lamp_refuels =
-                                    self.session_stats.lamp_refuels.saturating_add(1);
+                                stats.lamp_refuels = stats.lamp_refuels.saturating_add(1);
                                 format!("You refuel your lamp by {healed} turns.")
                             } else {
-                                self.session_stats.potions_used =
-                                    self.session_stats.potions_used.saturating_add(1);
-                                self.session_stats.hp_restored =
-                                    self.session_stats.hp_restored.saturating_add(healed as u64);
+                                stats.potions_used = stats.potions_used.saturating_add(1);
+                                stats.hp_restored = stats.hp_restored.saturating_add(healed as u64);
                                 format!("You use {name} and restore {healed} HP.")
                             }
                         })
@@ -698,10 +709,7 @@ impl Game {
             let Some(outcome) = level.tick_enemy_effects(id) else {
                 continue;
             };
-            self.session_stats.damage_dealt = self
-                .session_stats
-                .damage_dealt
-                .saturating_add(outcome.hp_lost as u64);
+            self.session_stats.add_damage_dealt(outcome.hp_lost);
             self.log_effect_tick(&kind, &effects, outcome.hp_lost);
             if outcome.is_dead {
                 self.defeat_enemy(id);
@@ -745,10 +753,9 @@ impl Game {
             self.help_origin = None;
             let final_depth = self.level.as_ref().map_or(0, Level::depth);
             let mut details = GameOverDetails {
-                steps_to_stairs: self
-                    .level
-                    .as_ref()
-                    .and_then(|level| level.steps_to_stairs(player.get_position())),
+                steps_to_stairs: self.level.as_ref().and_then(|level| {
+                    steps_to_stairs(level.get_map(), player.get_position(), level.stairs_down())
+                }),
                 ..Default::default()
             };
             for item in player.get_inventory().items() {
@@ -758,11 +765,11 @@ impl Game {
                     details.health_potions += 1;
                 }
             }
+            self.session_stats.game_over = Some(details);
             self.log.add_message(outcome.clone());
             self.summary = Some(GameSummary {
                 final_depth,
                 outcome,
-                details,
             });
         }
         self.screen = Screen::GameOver;
@@ -857,10 +864,7 @@ impl Game {
         let Some(outcome) = level.damage_enemy(id, damage, effect) else {
             return;
         };
-        self.session_stats.damage_dealt = self
-            .session_stats
-            .damage_dealt
-            .saturating_add(outcome.hp_lost as u64);
+        self.session_stats.add_damage_dealt(outcome.hp_lost);
         self.log.add_message(format!(
             "You hit {defender} for {} damage.",
             outcome.hp_lost
@@ -901,10 +905,7 @@ impl Game {
             let level = self.level.as_mut().unwrap();
             let name = level.enemy(id).unwrap().kind().to_string();
             let outcome = level.damage_enemy(id, power, None).unwrap();
-            self.session_stats.damage_dealt = self
-                .session_stats
-                .damage_dealt
-                .saturating_add(outcome.hp_lost as u64);
+            self.session_stats.add_damage_dealt(outcome.hp_lost);
             self.log.add_message(format!(
                 "Lightning hits {name} for {} damage.",
                 outcome.hp_lost
@@ -967,6 +968,30 @@ impl Game {
         self.history_offset = 0;
         self.help_origin = None;
     }
+}
+
+/// Counts steps along the shortest cardinal route, allowing closed doors and
+/// ignoring entities. Only the completed-run recap needs this distance.
+fn steps_to_stairs(map: &Map, start: Position, stairs: Position) -> Option<usize> {
+    if !map.is_walkable(start) {
+        return None;
+    }
+    let mut visited = HashSet::from([start]);
+    let mut frontier = VecDeque::from([(start, 0)]);
+    while let Some((position, steps)) = frontier.pop_front() {
+        if position == stairs {
+            return Some(steps);
+        }
+        for next in map.neighbors(position) {
+            let kind = map.get(next).expect("map neighbor is in bounds").kind;
+            if (kind.is_walkable() || matches!(kind, TileType::Door { open: false }))
+                && visited.insert(next)
+            {
+                frontier.push_back((next, steps + 1));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1113,6 +1138,32 @@ mod tests {
     }
 
     #[test]
+    fn staircase_distance_uses_cardinal_steps_and_allows_closed_doors() {
+        let mut map = Map::new(3, 3);
+        let start = Position::new(0, 0);
+        let stairs = Position::new(2, 0);
+        let door = Position::new(0, 1);
+        for x in 0..3 {
+            map.set(Position::new(x, 0), TileType::Floor);
+            map.set(Position::new(x, 2), TileType::Floor);
+        }
+        map.set(stairs, TileType::StairsDown);
+        map.set(door, TileType::Door { open: false });
+        map.set(Position::new(2, 1), TileType::Floor);
+        assert_eq!(steps_to_stairs(&map, start, stairs), Some(2));
+
+        map.set(Position::new(1, 0), TileType::Rock);
+        map.set(Position::new(1, 1), TileType::Water);
+        assert_eq!(steps_to_stairs(&map, start, stairs), Some(6));
+        assert_eq!(steps_to_stairs(&map, stairs, stairs), Some(0));
+        assert_eq!(map.get(door).unwrap().kind, TileType::Door { open: false });
+
+        map.set(door, TileType::Wall);
+        assert_eq!(steps_to_stairs(&map, start, stairs), None);
+        assert_eq!(steps_to_stairs(&map, door, stairs), None);
+    }
+
+    #[test]
     fn game_over_recap_counts_successful_uses_and_snapshots_unused_supplies() {
         let (mut game, enemy, _) = combat_game(0, 24, None);
         game.level.as_mut().unwrap().remove_enemy(enemy);
@@ -1144,12 +1195,12 @@ mod tests {
         assert_eq!(game.summary().unwrap().final_depth, 0);
         assert_eq!(game.session_stats().hp_lost_to_effects, 200);
         assert_eq!(
-            game.summary().unwrap().details,
-            GameOverDetails {
+            game.session_stats().game_over,
+            Some(GameOverDetails {
                 steps_to_stairs: Some(0),
                 fuel_canisters: 1,
                 health_potions: 1,
-            }
+            })
         );
     }
 

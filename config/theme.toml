@@ -10,8 +10,10 @@ accent = "#d4a64a"
 danger = "#d96854"
 
 [tiles]
-# Foreground colors for terrain in sight with a fueled or empty lamp.
+# Foreground color for terrain in sight while the lamp has fuel.
 lamplight_color = "#eac15a"
+# Foreground color for adjacent terrain still visible at zero fuel.
+# Remembered terrain outside current sight uses its regular tile color.
 empty_lamp_color = "#b7bdc5"
 
 # Unexplored map cells. Use symbol = "" to leave them blank.

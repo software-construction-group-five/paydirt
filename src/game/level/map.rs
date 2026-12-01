@@ -126,13 +126,6 @@ impl Map {
         self.get(pos).is_some_and(|tile| tile.kind.is_walkable())
     }
 
-    /// Terrain reachable after opening any closed doors.
-    pub(super) fn is_traversable_with_doors(&self, pos: Position) -> bool {
-        self.get(pos).is_some_and(|tile| {
-            tile.kind.is_walkable() || matches!(tile.kind, TileType::Door { .. })
-        })
-    }
-
     ////////////////////////////////////////////////////////////////////////////////
     // LINE OF SIGHT AND EXPLORATION MEMORY
     ////////////////////////////////////////////////////////////////////////////////

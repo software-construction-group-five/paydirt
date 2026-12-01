@@ -74,7 +74,7 @@ impl<'a> LevelView<'a> {
 /// Optional player information, formatted by the caller from available state.
 #[derive(Default)]
 pub struct StatusView<'a> {
-    /// Elapsed session turns and remaining lamp fuel, also used for map lighting.
+    /// Elapsed session turns and remaining lamp fuel.
     pub turns_and_fuel: Option<(u64, u32)>,
     /// Current and maximum HP, if available.
     pub health: Option<(i32, i32)>,
@@ -115,8 +115,6 @@ pub struct RenderView<'a> {
     pub outcome: Option<&'a str>,
     /// Optional final dungeon depth.
     pub final_depth: Option<u32>,
-    /// Staircase distance and unused supplies captured at death.
-    pub game_over_details: Option<crate::game::GameOverDetails>,
     /// Number of history lines scrolled back from the newest game-over message.
     pub history_offset: usize,
     /// Screen underneath the help overlay, preserving its display selection.
