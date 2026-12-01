@@ -18,6 +18,11 @@ default. Rocks use dark gray and water uses blue.
 section retain blank unseen cells. This appearance never reveals hidden terrain
 or entities.
 
+`[tiles]` sets `lamplight_color` for terrain you can currently see with fuel and
+`empty_lamp_color` for the adjacent terrain you can still see at zero fuel. The
+defaults are warm yellow (`#eac15a`) and light gray (`#b7bdc5`). Remembered terrain
+outside your current sight uses its regular tile color.
+
 Entity settings use `[enemies.goblin]`, `[enemies.ghost]`, `[enemies.slime]`,
 `[items.weapon]`, `[items.armor]`, and `[items.consumable]`, each with `symbol` and
 `color`. Missing entity entries use defaults, so existing themes remain valid.

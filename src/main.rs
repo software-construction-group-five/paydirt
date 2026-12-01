@@ -200,19 +200,17 @@ mod tests {
     fn playing_screen_shows_the_player_and_health() {
         let mut game = Game::new();
         game.process_action(&Action::Confirm);
-        let renderer = Renderer::default();
+        let theme = Theme::default();
+        let lamplight_color = theme.lamplight_color;
+        let renderer = Renderer::new(theme);
         let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
         with_view(&game, &renderer, "", |view| {
             terminal.draw(|frame| renderer.render(frame, &Screen::Playing, view))
         })
         .unwrap();
-        let screen: String = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
+        let cells = &terminal.backend().buffer().content;
+        assert!(cells.iter().any(|cell| cell.fg == lamplight_color));
+        let screen: String = cells.iter().map(|cell| cell.symbol()).collect();
         assert!(screen.contains('@'));
         assert!(screen.contains("Health: 40 / 40"));
         assert!(screen.contains("Turns: 0 / Lamp: 200/200"));

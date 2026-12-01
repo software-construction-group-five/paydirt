@@ -9,6 +9,11 @@ muted = "#8a8478"
 accent = "#d4a64a"
 danger = "#d96854"
 
+[tiles]
+# Foreground colors for terrain in sight with a fueled or empty lamp.
+lamplight_color = "#eac15a"
+empty_lamp_color = "#b7bdc5"
+
 # Unexplored map cells. Use symbol = "" to leave them blank.
 [tiles.unseen]
 symbol = "."

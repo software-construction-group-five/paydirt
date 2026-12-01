@@ -11,6 +11,7 @@ use crate::{
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
+    style::Color,
     text::{Line, Span},
     widgets::{Clear, Paragraph, Wrap},
 };
@@ -42,7 +43,11 @@ pub fn draw(frame: &mut Frame, view: &RenderView<'_>, theme: &Theme) {
         (content, Rect::default())
     };
     if let Some(level) = &view.level {
-        draw_level(frame, map_area, level, theme);
+        let visible_color = view.status.turns_and_fuel.map(|(_, fuel)| match fuel {
+            0 => theme.empty_lamp_color,
+            _ => theme.lamplight_color,
+        });
+        draw_level_with_lighting(frame, map_area, level, theme, visible_color);
     } else {
         frame.render_widget(
             Paragraph::new("No level available.").block(panel(" Mine ", theme)),
@@ -53,8 +58,18 @@ pub fn draw(frame: &mut Frame, view: &RenderView<'_>, theme: &Theme) {
     draw_messages(frame, log_area, view.messages, theme);
 }
 
-/// Draws a clipped map centered on the player, with items below enemies and player.
+/// Draws a clipped map using the base terrain colors and the usual entity layers.
 pub fn draw_level(frame: &mut Frame, area: Rect, level: &LevelView<'_>, theme: &Theme) {
+    draw_level_with_lighting(frame, area, level, theme, None);
+}
+
+fn draw_level_with_lighting(
+    frame: &mut Frame,
+    area: Rect,
+    level: &LevelView<'_>,
+    theme: &Theme,
+    visible_color: Option<Color>,
+) {
     let title = level.depth.map_or_else(
         || " Mine ".to_owned(),
         |depth| format!(" Mine / Depth {depth} "),
@@ -81,16 +96,18 @@ pub fn draw_level(frame: &mut Frame, area: Rect, level: &LevelView<'_>, theme: &
         for dx in 0..usize::from(inner.width).min(level.map.width()) {
             let pos = Position::new(origin_x + dx, origin_y + dy);
             if let Some(tile) = level.map.get(pos) {
-                paint(
-                    frame,
-                    inner.x + dx as u16,
-                    inner.y + dy as u16,
-                    if tile.seen {
-                        theme.tile(tile.kind)
-                    } else {
-                        theme.unseen
-                    },
-                );
+                let glyph = if tile.seen {
+                    let mut terrain = theme.tile(tile.kind);
+                    if tile.visible
+                        && let Some(color) = visible_color
+                    {
+                        terrain.style = terrain.style.fg(color);
+                    }
+                    terrain
+                } else {
+                    theme.unseen
+                };
+                paint(frame, inner.x + dx as u16, inner.y + dy as u16, glyph);
             }
         }
     }
@@ -206,13 +223,15 @@ mod tests {
             level::map::{Map, TileType},
             position::Position,
             screen::Screen,
+            stats::Stats,
         },
         tui::{
-            LevelView, MapEntity, RenderView,
+            LevelView, MapEntity, RenderView, StatusView,
             tests::{draw_screen, text},
-            theme::Glyph,
+            theme::{Glyph, Theme},
         },
     };
+    use ratatui::style::{Color, Style};
 
     #[test]
     fn camera_focus_keeps_the_start_visible_without_a_player_on_small_terminals() {
@@ -280,6 +299,7 @@ mod tests {
 
     #[test]
     fn fog_hides_unseen_terrain_and_entities_but_keeps_remembered_terrain() {
+        let theme = Theme::default();
         let mut map = Map::new(7, 3);
         for x in 0..7 {
             map.set(Position::new(x, 1), TileType::Floor);
@@ -289,12 +309,19 @@ mod tests {
         let right = Position::new(5, 1);
         let items = [MapEntity {
             position: left,
-            glyph: Glyph::new('!'),
+            glyph: Glyph {
+                symbol: '!',
+                style: Style::default().fg(Color::Magenta),
+            },
         }];
         let enemies = [MapEntity {
             position: right,
             glyph: Glyph::new('s'),
         }];
+        let status = || StatusView {
+            turns_and_fuel: Some((0, 200)),
+            ..Default::default()
+        };
         map.update_visibility(left);
         {
             let mut level = LevelView::new(&map);
@@ -302,16 +329,17 @@ mod tests {
             level.enemies = &enemies;
             let view = RenderView {
                 level: Some(level),
+                status: status(),
                 ..Default::default()
             };
             let buffer = draw_screen(20, 10, Screen::Playing, &view);
             assert_eq!(buffer[(2, 2)].symbol(), "!");
+            assert_eq!(buffer[(2, 2)].fg, Color::Magenta);
+            assert_eq!(buffer[(3, 2)].fg, theme.lamplight_color);
             assert_eq!(buffer[(4, 2)].symbol(), "+");
+            assert_eq!(buffer[(4, 2)].fg, theme.lamplight_color);
             assert_eq!(buffer[(6, 2)].symbol(), ".");
-            assert_eq!(
-                buffer[(6, 2)].fg,
-                ratatui::style::Color::Rgb(0x1b, 0x30, 0x33)
-            );
+            assert_eq!(buffer[(6, 2)].fg, theme.unseen.style.fg.unwrap());
         }
         map.update_visibility(right);
         let mut level = LevelView::new(&map);
@@ -319,15 +347,64 @@ mod tests {
         level.enemies = &enemies;
         let view = RenderView {
             level: Some(level),
+            status: status(),
             ..Default::default()
         };
         for screen in [Screen::Playing, Screen::Paused] {
             let buffer = draw_screen(40, 20, screen, &view);
             assert_eq!(buffer[(2, 2)].symbol(), ".");
+            assert_eq!(buffer[(3, 2)].fg, theme.floor.style.fg.unwrap());
+            assert_eq!(buffer[(5, 2)].fg, theme.lamplight_color);
             assert_eq!(buffer[(6, 2)].symbol(), "s");
         }
         assert!(map.get(left).unwrap().seen);
         assert!(!map.get(left).unwrap().visible);
+    }
+
+    #[test]
+    fn map_lighting_shrinks_with_fuel_and_returns_after_refueling() {
+        let theme = Theme::default();
+        let mut map = Map::new(11, 3);
+        for x in 0..map.width() {
+            map.set(Position::new(x, 1), TileType::Floor);
+        }
+        let player = Position::new(0, 1);
+        let mut stats = Stats::new(1, 0, 0);
+        let remembered = theme.floor.style.fg.unwrap();
+        for (fuel, adjacent, distant) in [
+            (200, theme.lamplight_color, theme.lamplight_color),
+            (50, theme.lamplight_color, remembered),
+            (0, theme.empty_lamp_color, remembered),
+            (199, theme.lamplight_color, theme.lamplight_color),
+        ] {
+            if fuel > stats.lamp_fuel() {
+                stats.refuel_lamp();
+            }
+            while stats.lamp_fuel() > fuel {
+                stats.spend_turn();
+            }
+            map.update_visibility_with_radius(player, stats.vision_radius());
+            let mut level = LevelView::new(&map);
+            level.player = Some(player);
+            let view = RenderView {
+                level: Some(level),
+                status: StatusView {
+                    turns_and_fuel: Some((stats.turns(), stats.lamp_fuel())),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let buffer = draw_screen(20, 10, Screen::Playing, &view);
+            assert_eq!(buffer[(1, 2)].fg, theme.player.style.fg.unwrap());
+            assert_eq!(buffer[(2, 2)].symbol(), ".");
+            assert_eq!(buffer[(2, 2)].fg, adjacent, "fuel {fuel}");
+            assert_eq!(
+                buffer[(3, 2)].fg,
+                if fuel == 0 { remembered } else { adjacent }
+            );
+            assert_eq!(buffer[(7, 2)].symbol(), ".");
+            assert_eq!(buffer[(7, 2)].fg, distant, "fuel {fuel}");
+        }
     }
 
     #[test]
