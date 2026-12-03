@@ -103,7 +103,7 @@ pub struct RenderView<'a> {
     pub level: Option<LevelView<'a>>,
     /// Player status, if available.
     pub status: StatusView<'a>,
-    /// Cumulative session results for the pause overview.
+    /// Cumulative session results for the pause overview and game-over recap.
     pub session_stats: crate::game::SessionStats,
     /// Session messages in chronological order.
     pub messages: &'a [&'a str],
@@ -231,6 +231,7 @@ mod tests {
             session_stats: crate::game::SessionStats {
                 enemies_slain: 12,
                 items_acquired: 34,
+                ..Default::default()
             },
             ..Default::default()
         };

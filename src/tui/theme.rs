@@ -39,6 +39,10 @@ pub struct Theme {
     pub danger: Style,
     /// Uniform unexplored-cell appearance; a space leaves the cell blank.
     pub unseen: Glyph,
+    /// Foreground color for terrain visible by lamplight.
+    pub lamplight_color: Color,
+    /// Foreground color for terrain still visible with an empty lamp.
+    pub empty_lamp_color: Color,
     /// Wall appearance.
     pub wall: Glyph,
     /// Floor appearance.
@@ -119,6 +123,8 @@ struct UiConfig {
 struct TileConfig {
     #[serde(default)]
     unseen: Option<UnseenConfig>,
+    lamplight_color: Option<String>,
+    empty_lamp_color: Option<String>,
     wall: GlyphConfig,
     floor: GlyphConfig,
     rock: GlyphConfig,
@@ -160,14 +166,17 @@ impl UnseenConfig {
     }
 }
 
-fn foreground(value: &str, field: &str) -> io::Result<Style> {
-    let color = value.parse::<Color>().map_err(|_| {
+fn parse_color(value: &str, field: &str) -> io::Result<Color> {
+    value.parse().map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("invalid color for {field}: {value:?}"),
         )
-    })?;
-    Ok(Style::default().fg(color))
+    })
+}
+
+fn foreground(value: &str, field: &str) -> io::Result<Style> {
+    Ok(Style::default().fg(parse_color(value, field)?))
 }
 
 fn entity_glyph(
@@ -225,6 +234,18 @@ impl Theme {
                 .map(UnseenConfig::resolve)
                 .transpose()?
                 .unwrap_or_else(|| Glyph::new(' ')),
+            lamplight_color: parse_color(
+                config.tiles.lamplight_color.as_deref().unwrap_or("#eac15a"),
+                "tiles.lamplight_color",
+            )?,
+            empty_lamp_color: parse_color(
+                config
+                    .tiles
+                    .empty_lamp_color
+                    .as_deref()
+                    .unwrap_or("#b7bdc5"),
+                "tiles.empty_lamp_color",
+            )?,
             wall: config.tiles.wall.resolve("tiles.wall")?,
             floor: config.tiles.floor.resolve("tiles.floor")?,
             rock: config.tiles.rock.resolve("tiles.rock")?,
@@ -393,6 +414,10 @@ color = "reset"
         let source = CONFIG
             .replace("symbol = \"@\"", "symbol = \"P\"")
             .replace("color = \"reset\"", "color = \"#123456\"")
+            .replace(
+                "[tiles.wall]",
+                "[tiles]\nlamplight_color = 'yellow'\nempty_lamp_color = 'gray'\n[tiles.wall]",
+            )
             .replace("accent = \"reset\"", "accent = \"yellow\"");
         let theme = Theme::parse(&source).unwrap();
         assert_eq!(theme.accent.fg, Some(Color::Yellow));
@@ -401,19 +426,24 @@ color = "reset"
         map.update_visibility(Position::new(1, 1));
         let mut level = LevelView::new(&map);
         level.player = Some(Position::new(1, 1));
-        let view = RenderView {
+        let mut view = RenderView {
             level: Some(level),
             ..Default::default()
         };
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let renderer = Renderer::new(theme);
-        let buffer = &terminal
-            .draw(|frame| renderer.render(frame, &Screen::Playing, &view))
-            .unwrap()
-            .buffer;
-        assert_eq!(buffer[(2, 2)].symbol(), "P");
-        assert_eq!(buffer[(2, 2)].fg, Color::Rgb(0x12, 0x34, 0x56));
-        assert!(buffer.content.iter().all(|cell| cell.bg == Color::Reset));
+        for (fuel, expected) in [(200, Color::Yellow), (0, Color::Gray)] {
+            view.status.turns_and_fuel = Some((0, fuel));
+            let buffer = &terminal
+                .draw(|frame| renderer.render(frame, &Screen::Playing, &view))
+                .unwrap()
+                .buffer;
+            assert_eq!(buffer[(2, 2)].symbol(), "P");
+            assert_eq!(buffer[(2, 2)].fg, Color::Rgb(0x12, 0x34, 0x56));
+            assert_eq!(buffer[(1, 2)].symbol(), "#");
+            assert_eq!(buffer[(1, 2)].fg, expected);
+            assert!(buffer.content.iter().all(|cell| cell.bg == Color::Reset));
+        }
     }
 
     #[test]
@@ -425,6 +455,8 @@ color = "reset"
             CONFIG.replace("[ui]", "[ui]\nbackground = \"black\""),
             format!("background = \"black\"\n{CONFIG}"),
             format!("{CONFIG}\nbackground = \"black\""),
+            format!("{CONFIG}\n[tiles]\nlamplight_color = 'invalid'"),
+            format!("{CONFIG}\n[tiles]\nempty_lamp_color = 'invalid'"),
         ] {
             assert_eq!(
                 Theme::parse(&source).unwrap_err().kind(),
@@ -436,6 +468,9 @@ color = "reset"
     #[test]
     fn default_theme_only_sets_foregrounds() {
         let theme = Theme::default();
+        let legacy = Theme::parse(CONFIG).unwrap();
+        assert_eq!(legacy.lamplight_color, theme.lamplight_color);
+        assert_eq!(legacy.empty_lamp_color, theme.empty_lamp_color);
         for style in [
             theme.text,
             theme.muted,
