@@ -1,0 +1,81 @@
+# Violet, lavender, and rose against a dark terminal.
+
+# Characters and foreground colors used by the terminal renderer.
+# Colors: "reset" (terminal default), "white", "darkgray", "yellow", etc.,
+# or an RGB hex value such as "#d4a64a". Glyphs must be single printable ASCII.
+# Backgrounds always use the terminal default and cannot be configured.
+
+[ui]
+text = "#EEE3FA"
+muted = "#AE9ABE"
+accent = "#CEAAFF"
+danger = "#FF85A2"
+
+[tiles]
+# Foreground color for terrain in sight while the lamp has fuel.
+lamplight_color = "#DBC2FF"
+# Foreground color for adjacent terrain still visible at zero fuel.
+# Remembered terrain outside current sight uses its regular tile color.
+empty_lamp_color = "#BAA9CA"
+
+# Unexplored map cells. Use symbol = "" to leave them blank.
+[tiles.unseen]
+symbol = "."
+color = "#261C32"
+
+[tiles.wall]
+symbol = "#"
+color = "#9A83B3"
+
+[tiles.floor]
+symbol = "."
+color = "#6C567F"
+
+[tiles.rock]
+symbol = "O"
+color = "#7D6690"
+
+[tiles.water]
+symbol = "~"
+color = "#879DE3"
+
+[tiles.door_open]
+symbol = "/"
+color = "#C28CA4"
+
+[tiles.door_closed]
+symbol = "+"
+color = "#986D88"
+
+[tiles.stairs_down]
+symbol = ">"
+color = "#A8D7CC"
+
+[player]
+symbol = "@"
+color = "#FFF0AD"
+
+# Entity entries are optional; omitted entries use these defaults.
+[enemies.goblin]
+symbol = "g"
+color = "#F887A6"
+
+[enemies.ghost]
+symbol = "G"
+color = "#EDE5FC"
+
+[enemies.slime]
+symbol = "s"
+color = "#A7D995"
+
+[items.weapon]
+symbol = ")"
+color = "#F3BC7A"
+
+[items.armor]
+symbol = "["
+color = "#9CBDF4"
+
+[items.consumable]
+symbol = "!"
+color = "#E5A7EF"

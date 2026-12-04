@@ -396,9 +396,27 @@ mod tests {
     }
     const CONFIG: &str = include_str!("../../config/keybinds.toml");
 
+    // Keep remapping inputs independent of changes to the shipped controls.
+    const MAIN_MENU_CONFIG: &str = r#"
+[global]
+quit = ["q", "ctrl+c"]
+
+[main_menu]
+move_up = ["up", "w"]
+
+[playing]
+pause = ["esc"]
+
+[inventory]
+back = ["esc"]
+
+[paused]
+[game_over]
+"#;
+
     #[test]
     fn remapping_changes_actions_and_help_and_preserves_screen_context() {
-        let config = CONFIG.replace("[\"up\", \"w\"]", "[\"l\"]");
+        let config = MAIN_MENU_CONFIG.replace("[\"up\", \"w\"]", "[\"l\"]");
         let bindings = Keybinds::parse(&config).unwrap();
         assert!(matches!(
             bindings.action(
@@ -458,12 +476,12 @@ mod tests {
     #[test]
     fn rejects_bad_keys_actions_and_conflicts() {
         for source in [
-            CONFIG.replace("\"ctrl+c\"", "\"banana\""),
-            CONFIG.replace("move_up =", "teleport ="),
-            CONFIG.replace("[\"up\", \"w\"]", "[\"q\"]"),
-            CONFIG.replace("[\"up\", \"w\"]", "[]"),
+            MAIN_MENU_CONFIG.replace("\"ctrl+c\"", "\"banana\""),
+            MAIN_MENU_CONFIG.replace("move_up =", "teleport ="),
+            MAIN_MENU_CONFIG.replace("[\"up\", \"w\"]", "[\"q\"]"),
+            MAIN_MENU_CONFIG.replace("[\"up\", \"w\"]", "[]"),
         ] {
-            assert!(Keybinds::parse(&source).is_err());
+            assert!(Keybinds::parse(&source).is_err(), "accepted {source}");
         }
     }
 
@@ -485,7 +503,7 @@ mod tests {
 
     #[test]
     fn shift_tab_matches_backtab_events_and_detects_alias_conflicts() {
-        let source = CONFIG.replace("move_up = [\"up\", \"w\"]", "move_up = [\"shift+tab\"]");
+        let source = MAIN_MENU_CONFIG.replace("[\"up\", \"w\"]", "[\"shift+tab\"]");
         let bindings = Keybinds::parse(&source).unwrap();
         for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
             assert!(matches!(

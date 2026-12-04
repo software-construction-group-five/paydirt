@@ -1,0 +1,72 @@
+# Moss green, bark brown, and fern yellow for a dark terminal.
+# Each explored tile and entity has its own printable ASCII glyph.
+
+[ui]
+text = "#E7EBCF"
+muted = "#9CA980"
+accent = "#C0DD65"
+danger = "#FF8865"
+
+[tiles]
+lamplight_color = "#D7E991"
+empty_lamp_color = "#A6B19A"
+
+[tiles.unseen]
+symbol = ""
+color = "#233022"
+
+[tiles.wall]
+symbol = "%"
+color = "#849D54"
+
+[tiles.floor]
+symbol = ","
+color = "#627449"
+
+[tiles.rock]
+symbol = "^"
+color = "#9B947B"
+
+[tiles.water]
+symbol = "="
+color = "#58A6AB"
+
+[tiles.door_open]
+symbol = "-"
+color = "#CDAD75"
+
+[tiles.door_closed]
+symbol = "|"
+color = "#A67B53"
+
+[tiles.stairs_down]
+symbol = "v"
+color = "#BBD6A2"
+
+[player]
+symbol = "&"
+color = "#FFF3C2"
+
+[enemies.goblin]
+symbol = "b"
+color = "#EC9273"
+
+[enemies.ghost]
+symbol = "w"
+color = "#CADCE0"
+
+[enemies.slime]
+symbol = "o"
+color = "#89CD57"
+
+[items.weapon]
+symbol = "}"
+color = "#DFBF77"
+
+[items.armor]
+symbol = "A"
+color = "#8CC4BB"
+
+[items.consumable]
+symbol = "i"
+color = "#DAA7BD"
