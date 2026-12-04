@@ -2,7 +2,7 @@
 //!
 //! Game owns navigation and level generation. The launcher forwards TUI actions.
 
-use std::{io, path::Path};
+use std::io;
 
 use paydirt::{
     game::{
@@ -29,7 +29,10 @@ fn main() -> io::Result<()> {
         ));
     }
     // Validate both configs before raw mode, independently of the launch directory.
-    let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    #[cfg(debug_assertions)]
+    let config_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    #[cfg(not(debug_assertions))]
+    let config_dir = std::env::current_exe()?.with_file_name("config");
     let renderer = Renderer::new(Theme::load(config_dir.join("theme.toml"))?);
     let keybinds = Keybinds::load(config_dir.join("keybinds.toml"))?;
     // Ratatui's panic hook also restores the terminal if drawing panics.

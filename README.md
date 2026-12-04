@@ -7,19 +7,23 @@ and manage your lamp as you descend deeper.
 ## Getting started
 
 You need Rust and Cargo with support for the Rust 2024 edition, plus an interactive
-terminal. Build and launch from the repository:
+terminal. Run the debug build from the repository with:
 
 ```sh
-cargo run --release
+cargo run
 ```
 
 Select **New Game** and press Enter. Press `?` on any screen to see its current
 controls, or `q` / Ctrl+C to quit.
 
-Configuration files are loaded from the source project’s `config/` directory,
-whose location is recorded at build time. Keep that directory available when
-running the compiled binary. Invalid configuration is reported before the
-application takes over the terminal.
+Debug builds load the source project's `config/` directory using the path recorded
+at build time. Release builds load the `config/` directory beside the executable.
+Both builds report invalid configuration before taking over the terminal.
+
+To package a release, run `cargo build --release` and ship the executable from
+`target/release/` alongside a copy of the project's `config/` directory. To run
+`cargo run --release` from the checkout, copy `config/` into `target/release/`
+first.
 
 ## What’s in v1.0
 
